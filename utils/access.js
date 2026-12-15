@@ -46,7 +46,8 @@ const FILE_ACCESS_PREFIXES = [
     ['forms/', 'reviewer'],
     ['generated-pdf/', 'reviewer'],
     ['policies-procedures/', 'reviewer'],
-    ['personnel-hr/', 'reviewer']
+    ['personnel-hr/', 'reviewer'],
+    ['cookbook/', 'reviewer']
 ];
 
 function accessForFilePath(repoPath) {

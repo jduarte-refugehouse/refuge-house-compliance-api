@@ -32,7 +32,9 @@ const KNOWBASE_REPO = parseRepoUrl(KNOWBASE_REPO_URL);
 // reference material and away from anything else in the repo.
 // `governance/` is allowlisted for serving but is staff-only (see the hard
 // staff gate in the handler and accessForFilePath); the rest are reviewer-tier.
-const ALLOWED_DIRS = ['regulatory-references/', 'plans/', 'temporary-reference/', 'forms/', 'generated-pdf/', 'policies-procedures/', 'personnel-hr/', 'governance/'];
+// `cookbook/` holds the standalone HTML pages (logic models, guides) that
+// collections list as members; /site-index/cookbook/<slug> already serves them.
+const ALLOWED_DIRS = ['regulatory-references/', 'plans/', 'temporary-reference/', 'forms/', 'generated-pdf/', 'policies-procedures/', 'personnel-hr/', 'governance/', 'cookbook/'];
 
 // Directories that require a genuine authenticated staff (Entra) principal and
 // must NEVER be exposed publicly — even when HUMAN_AUTH_MODE is off/log. If the
