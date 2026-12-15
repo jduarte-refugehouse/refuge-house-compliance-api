@@ -97,6 +97,42 @@ TONE:
 - When the answer involves multiple steps or requirements, use numbered lists or bullet points.`;
 
 /**
+ * Resolve the documents a chat call may read.
+ *   - options.docPaths: an explicit set (e.g. one collection's members). Only
+ *     those docs are in scope; knowledge-stratum (practice wisdom) entries are
+ *     left out so answers come from policy/procedure only.
+ *   - options.audience === 'public': public-tier docs only.
+ *   - otherwise: the full surfaceable corpus.
+ */
+function resolveScope(options = {}) {
+    if (Array.isArray(options.docPaths)) {
+        const all = getAllDocuments();
+        const docs = {};
+        for (const p of options.docPaths) {
+            const d = all[p];
+            if (d && d.stratum !== 'knowledge') docs[p] = d;
+        }
+        return { docs, allowedPaths: new Set(Object.keys(docs)), label: 'collection', publicOnly: false };
+    }
+    const publicOnly = options.audience === 'public';
+    const docs = surfaceableOnly(publicOnly ? getPublicDocuments() : getAllDocuments());
+    return {
+        docs,
+        allowedPaths: publicOnly ? new Set(Object.keys(docs)) : null,
+        label: publicOnly ? 'public' : 'full',
+        publicOnly
+    };
+}
+
+// System prompt, plus a scope note when the caller limits the corpus (e.g. a
+// collection-scoped reviewer chat).
+function systemPromptFor(options = {}) {
+    return options.scopeNote ? `${SYSTEM_PROMPT}\n\n${options.scopeNote}` : SYSTEM_PROMPT;
+}
+
+const EMPTY_SCOPE_MESSAGE = 'This collection has no documents Everest can read yet.';
+
+/**
  * Build a structured catalog from the document index.
  * This is what Claude sees in Pass 1 to decide which documents to retrieve.
  * Much richer than raw previews — includes topics, regulations, and packages.
@@ -211,15 +247,13 @@ Example response:
 async function chat(message, history = [], options = {}) {
     await refreshIfStale();
 
-    // Audience scoping: the public console ('public') only sees public-tier docs
-    // so it cannot be used to extract gated content; staff/reviewer get 'full'.
-    const publicOnly = options.audience === 'public';
-    const allDocs = surfaceableOnly(publicOnly ? getPublicDocuments() : getAllDocuments());
-    const allowedPaths = publicOnly ? new Set(Object.keys(allDocs)) : null;
+    // Scoping: the public console only sees public-tier docs so it cannot be
+    // used to extract gated content; a collection chat sees only its members.
+    const { docs: allDocs, allowedPaths, label: scopeLabel, publicOnly } = resolveScope(options);
     const allDocCount = Object.keys(allDocs).length;
     const totalTokens = estimateTokens(allDocs);
 
-    console.log(`[CHAT] Question: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}" (audience: ${publicOnly ? 'public' : 'full'})`);
+    console.log(`[CHAT] Question: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}" (scope: ${scopeLabel})`);
     console.log(`[CHAT] Knowbase in scope: ${allDocCount} documents, ~${totalTokens} estimated tokens`);
 
     if (allDocCount === 0) {
@@ -228,6 +262,11 @@ async function chat(message, history = [], options = {}) {
             // all. Signal "sign in" rather than a generic failure.
             const err = new Error(SIGN_IN_MESSAGE);
             err.code = 'AUTH_REQUIRED';
+            throw err;
+        }
+        if (scopeLabel === 'collection') {
+            const err = new Error(EMPTY_SCOPE_MESSAGE);
+            err.code = 'EMPTY_SCOPE';
             throw err;
         }
         throw new Error('No documents loaded. The knowbase may not have synced. Try POST /api/documents/refresh');
@@ -327,7 +366,7 @@ async function chat(message, history = [], options = {}) {
     const response = await client.messages.create({
         model: CLAUDE_MODEL,
         max_tokens: 4096,
-        system: SYSTEM_PROMPT,
+        system: systemPromptFor(options),
         messages
     });
 
@@ -427,13 +466,13 @@ function keywordSelect(message, history, allDocs) {
 async function* chatStream(message, history = [], options = {}) {
     await refreshIfStale();
 
-    const publicOnly = options.audience === 'public';
-    const allDocs = surfaceableOnly(publicOnly ? getPublicDocuments() : getAllDocuments());
-    const allowedPaths = publicOnly ? new Set(Object.keys(allDocs)) : null;
+    // Scoping: the public console only sees public-tier docs so it cannot be
+    // used to extract gated content; a collection chat sees only its members.
+    const { docs: allDocs, allowedPaths, label: scopeLabel, publicOnly } = resolveScope(options);
     const allDocCount = Object.keys(allDocs).length;
     const totalTokens = estimateTokens(allDocs);
 
-    console.log(`[CHAT] Question: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}" (audience: ${publicOnly ? 'public' : 'full'})`);
+    console.log(`[CHAT] Question: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}" (scope: ${scopeLabel})`);
     console.log(`[CHAT] Knowbase in scope: ${allDocCount} documents, ~${totalTokens} estimated tokens`);
 
     if (allDocCount === 0) {
@@ -441,7 +480,9 @@ async function* chatStream(message, history = [], options = {}) {
             yield { type: 'auth_required', data: { message: SIGN_IN_MESSAGE } };
             return;
         }
-        yield { type: 'error', data: 'No documents loaded. The knowbase may not have synced.' };
+        yield { type: 'error', data: scopeLabel === 'collection'
+            ? EMPTY_SCOPE_MESSAGE
+            : 'No documents loaded. The knowbase may not have synced.' };
         return;
     }
 
@@ -529,7 +570,7 @@ async function* chatStream(message, history = [], options = {}) {
     const stream = client.messages.stream({
         model: CLAUDE_MODEL,
         max_tokens: 4096,
-        system: SYSTEM_PROMPT,
+        system: systemPromptFor(options),
         messages
     });
 
@@ -554,4 +595,4 @@ async function* chatStream(message, history = [], options = {}) {
     };
 }
 
-module.exports = { chat, chatStream };
+module.exports = { chat, chatStream, resolveScope, systemPromptFor };
