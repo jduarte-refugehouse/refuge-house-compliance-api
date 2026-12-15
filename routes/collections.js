@@ -391,6 +391,92 @@ ${PAGE_HEAD.replace('<head>', '<head>\n  <title>Collections - Refuge House Compl
 </html>`);
 });
 
+// "Ask Everest" panel: answers only from this collection's documents
+// (POST /collections/:code/chat/stream, below).
+function askPanel(model) {
+    return `<section class="ask" id="ask" data-code="${escapeHtml(model.code)}">
+      <style>
+        .ask { background:var(--rh-surface); border:1px solid var(--rh-border); border-left:4px solid var(--rh-primary); border-radius:12px; padding:1rem 1.1rem; margin:0 0 1.2rem; }
+        .ask h2 { margin:0 0 .2rem; font-size:1rem; color:var(--rh-primary-dark); }
+        .ask .ask-sub { margin:0 0 .7rem; font-size:.82rem; color:var(--rh-muted); }
+        .ask form { display:flex; gap:.5rem; }
+        .ask textarea { flex:1; resize:vertical; min-height:2.6rem; max-height:10rem; font:inherit; font-size:.9rem; padding:.55rem .7rem; border:1px solid var(--rh-border); border-radius:8px; }
+        .ask button { background:var(--rh-primary); color:#fff; border:0; border-radius:8px; padding:0 1.1rem; font-weight:600; cursor:pointer; }
+        .ask button:disabled { opacity:.55; cursor:default; }
+        .ask-log { margin-top:.8rem; display:flex; flex-direction:column; gap:.7rem; }
+        .ask-q { font-weight:600; font-size:.9rem; }
+        .ask-a { background:var(--rh-light-purple); border-radius:10px; padding:.7rem .9rem; font-size:.9rem; overflow-wrap:anywhere; }
+        .ask-a p:first-child { margin-top:0; } .ask-a p:last-child { margin-bottom:0; }
+        .ask-a.err { background:#fef3c7; color:#92400e; font-weight:600; }
+        .ask-meta { font-size:.75rem; color:var(--rh-muted); margin-top:.3rem; }
+      </style>
+      <h2>Ask Everest about this collection</h2>
+      <p class="ask-sub">Answers come only from the documents in ${escapeHtml(model.title)}, with citations. Verify against the source documents before acting.</p>
+      <form id="askForm"><textarea id="askInput" rows="1" placeholder="e.g. What does this collection say about grievance procedures?"></textarea><button type="submit" id="askBtn">Ask</button></form>
+      <div class="ask-log" id="askLog"></div>
+    </section>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>`;
+}
+
+const ASK_SCRIPT = `
+      (function () {
+        var box = document.getElementById('ask');
+        if (!box) return;
+        var code = box.getAttribute('data-code');
+        var form = document.getElementById('askForm');
+        var input = document.getElementById('askInput');
+        var btn = document.getElementById('askBtn');
+        var log = document.getElementById('askLog');
+        var history = [];
+        function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+        function md(t) { return (window.marked && window.DOMPurify) ? DOMPurify.sanitize(marked.parse(t, { gfm: true, breaks: true })) : esc(t); }
+        input.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+        form.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var q = input.value.trim(); if (!q || btn.disabled) return;
+          input.value = ''; btn.disabled = true;
+          var item = document.createElement('div');
+          item.innerHTML = '<div class="ask-q"></div><div class="ask-a">Thinking\\u2026</div><div class="ask-meta" hidden></div>';
+          item.querySelector('.ask-q').textContent = q;
+          log.prepend(item);
+          var a = item.querySelector('.ask-a'), meta = item.querySelector('.ask-meta');
+          function fail(t) { a.classList.add('err'); a.textContent = t; }
+          var answer = '', docs = '?';
+          try {
+            var res = await fetch('/collections/' + encodeURIComponent(code) + '/chat/stream', {
+              method: 'POST', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ message: q, history: history })
+            });
+            if (!res.ok) { var j = {}; try { j = await res.json(); } catch (_e) {} fail(j.message || j.error || ('Error ' + res.status)); btn.disabled = false; return; }
+            var reader = res.body.getReader(), dec = new TextDecoder(), buf = '';
+            while (true) {
+              var r = await reader.read(); if (r.done) break;
+              buf += dec.decode(r.value, { stream: true });
+              var lines = buf.split('\\n'); buf = lines.pop();
+              lines.forEach(function (line) {
+                if (line.indexOf('data: ') !== 0) return;
+                var p = line.slice(6); if (p === '[DONE]') return;
+                try {
+                  var ev = JSON.parse(p);
+                  if (ev.type === 'text') { answer += ev.data; a.textContent = answer; }
+                  else if (ev.type === 'meta') { docs = ev.data.documentsInContext || '?'; }
+                  else if (ev.type === 'error') { fail(ev.data); }
+                } catch (_e) {}
+              });
+            }
+            if (answer) {
+              a.classList.remove('err'); a.innerHTML = md(answer);
+              meta.hidden = false; meta.textContent = docs + ' documents referenced';
+              history.push({ role: 'user', content: q }, { role: 'assistant', content: answer });
+              if (history.length > 20) history = history.slice(-20);
+            } else if (!a.classList.contains('err')) { fail('No response received.'); }
+          } catch (err) { fail('Network error: ' + err.message); }
+          btn.disabled = false; input.focus();
+        });
+      })();`;
+
 // GET /collections/:code — a single compiled, grouped collection.
 router.get('/:code', (req, res) => {
     const model = compileCollection(req.params.code);
@@ -475,6 +561,7 @@ ${PAGE_HEAD.replace('<head>', `<head>\n  <title>${escapeHtml(model.title)} - Ref
   </header>
   <main class="main">
     <div class="toolbar"><div class="search"><input type="search" id="q" placeholder="Search this collection\u2026" autocomplete="off" /></div>${shareTools}</div>
+    ${askPanel(model)}
     <p class="summary"><strong>${visibleCount}</strong> item${visibleCount === 1 ? '' : 's'} in <strong>${groups.length}</strong> group${groups.length === 1 ? '' : 's'} <span id="filtered"></span></p>
     <p id="empty">No items match your search.</p>
     ${visibleCount ? body : '<p class="summary">No items are available to you in this collection yet.</p>'}
@@ -507,6 +594,7 @@ ${PAGE_HEAD.replace('<head>', `<head>\n  <title>${escapeHtml(model.title)} - Ref
         empty.style.display = shown ? 'none' : 'block';
         filtered.textContent = term ? '· ' + shown + ' shown' : '';
       });
+${ASK_SCRIPT}
       document.addEventListener('click', function (e) {
         var btn = e.target.closest('.copy-share');
         if (!btn) return;
@@ -525,5 +613,154 @@ ${PAGE_HEAD.replace('<head>', `<head>\n  <title>${escapeHtml(model.title)} - Ref
 </html>`);
 });
 
+// ---------------------------------------------------------------------------
+// Collection-scoped Everest: POST /collections/:code/chat/stream
+// Answers only from this collection's markdown members. Open to anyone who can
+// open the collection: staff/reviewer via its audience gate, or a holder of
+// this collection's share pass. Rate-limited per caller, since a share link
+// can be passed around.
+// ---------------------------------------------------------------------------
+const { chatStream } = require('../services/chat');
+const { getDocument: getCachedDoc } = require('../services/knowbase-loader');
+const { getAssetText, isReadableAssetPath } = require('../services/asset-text');
+
+const CHAT_LIMIT = Number(process.env.COLLECTION_CHAT_LIMIT_PER_HOUR) || 40;
+const CHAT_WINDOW_MS = 60 * 60 * 1000;
+const _chatHits = new Map(); // key -> [timestamps]
+
+function chatRateKey(req, code) {
+    const who = (req.caller && req.caller.principal && (req.caller.principal.id || req.caller.principal.name))
+        || req.ip || 'anon';
+    return `${String(code).toLowerCase()}|${who}`;
+}
+
+function takeChatSlot(key, now = Date.now()) {
+    const hits = (_chatHits.get(key) || []).filter((t) => now - t < CHAT_WINDOW_MS);
+    if (hits.length >= CHAT_LIMIT) {
+        _chatHits.set(key, hits);
+        return false;
+    }
+    hits.push(now);
+    _chatHits.set(key, hits);
+    return true;
+}
+
+// Repo paths of the collection's members Everest can read (markdown loaded in
+// the cache). Share-pass holders get every member (the pass covers them);
+// everyone else gets members their tier allows.
+function chatDocPaths(req, model, viaShare) {
+    const out = [];
+    for (const g of model.groups) {
+        for (const m of g.items) {
+            if (!m.path || !getCachedDoc(m.path)) continue;
+            if (!viaShare && !allows(req, m.access)) continue;
+            out.push(m.path);
+        }
+    }
+    return out;
+}
+
+// HTML/PDF members the caller may see, converted to text (cached by SHA).
+async function chatAssetDocs(req, model, viaShare) {
+    const wanted = [];
+    for (const g of model.groups) {
+        for (const m of g.items) {
+            if (!m.path || m.external || getCachedDoc(m.path) || !isReadableAssetPath(m.path)) continue;
+            if (!viaShare && !allows(req, m.access)) continue;
+            wanted.push(m);
+        }
+    }
+    const docs = {};
+    const results = await Promise.all(wanted.map((m) => getAssetText(m.path)));
+    wanted.forEach((m, i) => {
+        const r = results[i];
+        if (!r) return;
+        docs[m.path] = {
+            content: `Title: ${m.title}\n(Converted from ${r.method === 'html' ? 'an HTML page' : 'a PDF'}.)\n\n${r.content}`,
+            category: m.category || 'collection-asset',
+            stratum: 'policy',
+            title: m.title
+        };
+    });
+    return docs;
+}
+
+function collectionChatAccess(req, model) {
+    if (allows(req, model.access)) return { ok: true, viaShare: false };
+    if (grantsCollection(req, model.code)) return { ok: true, viaShare: true };
+    return { ok: false };
+}
+
+function scopeNoteFor(model) {
+    return [
+        `SCOPE: You are answering questions about one Refuge House collection: "${model.title}" (${model.code}).`,
+        'The documents provided are the members of this collection and nothing else.',
+        'Answer only from these documents and cite them. If the collection does not address the question,',
+        'say plainly that this collection does not cover it; do not answer from general knowledge or other Refuge House material.'
+    ].join(' ');
+}
+
+function validHistory(history) {
+    if (history == null) return [];
+    if (!Array.isArray(history)) return null;
+    for (const m of history) {
+        if (!m || !['user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || !m.content) return null;
+    }
+    return history.slice(-20);
+}
+
+router.post('/:code/chat/stream', async (req, res) => {
+    noStore(res);
+    const model = compileCollection(req.params.code);
+    if (!model) return res.status(404).json({ error: 'Collection not found' });
+
+    const access = collectionChatAccess(req, model);
+    if (!access.ok) {
+        return res.status(401).json({
+            error: 'A current link or sign-in is required',
+            code: 'AUTH_REQUIRED',
+            message: 'Open this collection from a current share link, or sign in with your Refuge House account.'
+        });
+    }
+
+    const { message } = req.body || {};
+    if (!message || typeof message !== 'string' || !message.trim()) {
+        return res.status(400).json({ error: 'Missing required field: message' });
+    }
+    if (message.length > 4000) return res.status(400).json({ error: 'Question is too long' });
+    const history = validHistory(req.body.history);
+    if (!history) return res.status(400).json({ error: 'Invalid history format' });
+
+    if (!takeChatSlot(chatRateKey(req, model.code))) {
+        return res.status(429).json({ error: 'Question limit reached', message: 'Too many questions in the last hour. Please try again later.' });
+    }
+
+    const docPaths = chatDocPaths(req, model, access.viaShare);
+    let extraDocs = {};
+    try {
+        extraDocs = await chatAssetDocs(req, model, access.viaShare);
+    } catch (err) {
+        console.warn('[COLLECTION-CHAT] Could not read collection assets:', err.message);
+    }
+
+    res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no'
+    });
+    try {
+        for await (const event of chatStream(message.trim(), history, { docPaths, extraDocs, scopeNote: scopeNoteFor(model) })) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+        }
+    } catch (err) {
+        console.error('[COLLECTION-CHAT] Stream error:', err);
+        res.write(`data: ${JSON.stringify({ type: 'error', data: 'Something went wrong answering that question.' })}\n\n`);
+    }
+    res.write('data: [DONE]\n\n');
+    res.end();
+});
+
 module.exports = router;
 module.exports.headerCrumb = headerCrumb;
+module.exports._test = { takeChatSlot, chatDocPaths, chatAssetDocs, collectionChatAccess, validHistory, CHAT_LIMIT };
