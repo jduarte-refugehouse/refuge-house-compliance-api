@@ -74,3 +74,10 @@ test('isReadableAssetPath accepts HTML and PDF only', () => {
     assert.equal(isReadableAssetPath('a/b.HTML'), true);
     assert.equal(isReadableAssetPath('a/b.png'), false);
 });
+
+const { backToCollection } = require('../services/collections');
+
+test('backToCollection ignores unknown codes and empty input', () => {
+    assert.equal(backToCollection({}), null);
+    assert.equal(backToCollection({ from: 'NOT-A-COLLECTION' }), null);
+});

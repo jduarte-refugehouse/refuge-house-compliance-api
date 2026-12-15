@@ -17,6 +17,7 @@
 //   GET /documents/<slug>                  -> rendered HTML (?format=json|markdown)
 //   GET /documents/<repo/path.md>          -> same asset, addressed by exact path
 //   GET /documents/<slug>?download=1        -> raw markdown as an attachment
+const { backToCollection } = require('../services/collections');
 const express = require('express');
 const router = express.Router();
 const {
@@ -121,7 +122,9 @@ router.get(/^\/(.+)/, (req, res) => {
     }
 
     const title = titleFor(docPath, doc);
-    const html = renderHtmlPage(title, doc.content, docPath, doc.lastModified, getAllDocuments());
+    const html = renderHtmlPage(title, doc.content, docPath, doc.lastModified, getAllDocuments(), {
+        backLink: backToCollection(req.query)
+    });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
 });

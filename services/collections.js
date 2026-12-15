@@ -263,6 +263,20 @@ function compileCollection(code) {
     };
 }
 
+/**
+ * "Back to collection" target for a document opened from a collection page,
+ * read from ?from=<code>[&fromView=share]. Null if the code isn't a collection.
+ * (Only a link back; it grants nothing.)
+ */
+function backToCollection(query, fallbackCode) {
+    const code = String((query && query.from) || fallbackCode || '').trim();
+    if (!code) return null;
+    const c = listCollections().find((x) => x.code.toLowerCase() === code.toLowerCase());
+    if (!c) return null;
+    const share = String((query && query.fromView) || '').toLowerCase() === 'share';
+    return { href: c.url + (share ? '?view=share' : ''), title: c.title };
+}
+
 function collectionContainsPath(code, repoPath) {
     const model = compileCollection(code);
     if (!model || !repoPath) return false;
@@ -276,6 +290,7 @@ function collectionContainsPath(code, repoPath) {
 }
 
 module.exports = {
+    backToCollection,
     listCollections,
     compileCollection,
     findCollection,

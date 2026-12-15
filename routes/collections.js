@@ -309,7 +309,7 @@ function renderReviewAssetsTable(groups) {
               <td>${openLink(m)}</td>
             </tr>`;
         }).join('');
-        return `<tr class="cat-row"><td colspan="4">${escapeHtml(g.category)}</td></tr>${rows}`;
+        return `<tr class="cat-row" id="${groupAnchor(g.category)}"><td colspan="4">${escapeHtml(g.category)}</td></tr>${rows}`;
     }).join('');
     return `<div class="panel table-wrap"><table>
       <thead><tr><th style="width:150px">Type</th><th>Item</th><th style="width:110px">Date</th><th style="width:90px">Open</th></tr></thead>
@@ -325,7 +325,7 @@ function renderDocCollectionTable(groups) {
         const assetItems = items.filter((m) => !(m.kind === 'policy' || m.kind === 'procedure' || m.kind === 'combined'));
         const topicRows = pairTopics(docItems).map(renderTopicRow).join('');
         const assetRows = assetItems.map(renderAssetRow).join('');
-        return `<tr class="cat-row"><td colspan="9">${escapeHtml(g.category)}</td></tr>${topicRows}${assetRows}`;
+        return `<tr class="cat-row" id="${groupAnchor(g.category)}"><td colspan="9">${escapeHtml(g.category)}</td></tr>${topicRows}${assetRows}`;
     }).join('');
     return `<div class="panel table-wrap"><table>${DETAIL_HEAD}<tbody>${body}</tbody></table></div>`;
 }
@@ -391,28 +391,67 @@ ${PAGE_HEAD.replace('<head>', '<head>\n  <title>Collections - Refuge House Compl
 </html>`);
 });
 
+function groupAnchor(category) {
+    return 'group-' + String(category || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+// "Jump to" links for each group, so a section like "Logic Models" is one
+// click away instead of a scroll through the table.
+function jumpBar(groups) {
+    if (!groups || groups.length < 2) return '';
+    const links = groups.map((g) =>
+        `<a class="jump-link" href="#${groupAnchor(g.category)}">${escapeHtml(g.category)} <span>${g.items.length}</span></a>`
+    ).join('');
+    return `<nav class="jump" aria-label="Jump to a group">
+      <style>
+        .jump { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; margin:-.2rem 0 .9rem; font-size:.78rem; }
+        .jump-label { color:var(--rh-muted); font-weight:600; margin-right:.2rem; }
+        .jump-link { border:1px solid var(--rh-border); background:#fff; border-radius:999px; padding:.2rem .6rem; color:var(--rh-primary-dark); }
+        .jump-link:hover { border-color:var(--rh-primary); background:var(--rh-light-purple); }
+        .jump-link span { color:var(--rh-muted); margin-left:.15rem; }
+        .cat-row { scroll-margin-top:1rem; }
+      </style>
+      <span class="jump-label">Jump to:</span>${links}
+    </nav>`;
+}
+
 // "Ask Everest" panel: answers only from this collection's documents
 // (POST /collections/:code/chat/stream, below).
 function askPanel(model) {
     return `<section class="ask" id="ask" data-code="${escapeHtml(model.code)}">
       <style>
-        .ask { background:var(--rh-surface); border:1px solid var(--rh-border); border-left:4px solid var(--rh-primary); border-radius:12px; padding:1rem 1.1rem; margin:0 0 1.2rem; }
-        .ask h2 { margin:0 0 .2rem; font-size:1rem; color:var(--rh-primary-dark); }
-        .ask .ask-sub { margin:0 0 .7rem; font-size:.82rem; color:var(--rh-muted); }
-        .ask form { display:flex; gap:.5rem; }
-        .ask textarea { flex:1; resize:vertical; min-height:2.6rem; max-height:10rem; font:inherit; font-size:.9rem; padding:.55rem .7rem; border:1px solid var(--rh-border); border-radius:8px; }
-        .ask button { background:var(--rh-primary); color:#fff; border:0; border-radius:8px; padding:0 1.1rem; font-weight:600; cursor:pointer; }
-        .ask button:disabled { opacity:.55; cursor:default; }
-        .ask-log { margin-top:.8rem; display:flex; flex-direction:column; gap:.7rem; }
-        .ask-q { font-weight:600; font-size:.9rem; }
-        .ask-a { background:var(--rh-light-purple); border-radius:10px; padding:.7rem .9rem; font-size:.9rem; overflow-wrap:anywhere; }
+        .ask { background:linear-gradient(135deg,#f3e9fa 0%,#ffffff 70%); border:2px solid var(--rh-primary); border-radius:14px; padding:1.15rem 1.25rem 1.1rem; margin:0 0 1.3rem; box-shadow:0 6px 20px rgba(94,57,137,.14); }
+        .ask-head { display:flex; align-items:center; gap:.7rem; margin-bottom:.35rem; }
+        .ask-badge { flex:none; width:2.3rem; height:2.3rem; border-radius:50%; background:var(--rh-primary); color:#fff; display:grid; place-items:center; font-size:1.15rem; }
+        .ask h2 { margin:0; font-size:1.2rem; color:var(--rh-primary-dark); }
+        .ask .ask-sub { margin:0 0 .8rem; font-size:.86rem; color:var(--rh-muted); }
+        .ask form { display:flex; gap:.55rem; }
+        .ask textarea { flex:1; resize:vertical; min-height:3.1rem; max-height:12rem; font:inherit; font-size:1rem; padding:.7rem .85rem; border:1.5px solid #c9b3e0; border-radius:10px; background:#fff; }
+        .ask textarea:focus { outline:none; border-color:var(--rh-primary); box-shadow:0 0 0 3px rgba(94,57,137,.18); }
+        .ask .ask-send { background:var(--rh-primary); color:#fff; border:0; border-radius:10px; padding:0 1.4rem; font-size:1rem; font-weight:700; cursor:pointer; }
+        .ask .ask-send:hover { background:var(--rh-primary-dark); }
+        .ask .ask-send:disabled { opacity:.55; cursor:default; }
+        .ask-tools { display:flex; justify-content:flex-end; margin-top:.6rem; }
+        .ask-tools[hidden] { display:none; }
+        .ask-link { background:none; border:0; color:var(--rh-primary); font:inherit; font-size:.8rem; font-weight:600; cursor:pointer; padding:.15rem .35rem; border-radius:6px; }
+        .ask-link:hover { background:rgba(94,57,137,.1); }
+        .ask-log { margin-top:.5rem; display:flex; flex-direction:column; gap:.75rem; }
+        .ask-item { background:#fff; border:1px solid var(--rh-border); border-radius:10px; overflow:hidden; }
+        .ask-item-head { display:flex; align-items:center; gap:.5rem; padding:.55rem .7rem .55rem .9rem; }
+        .ask-q { flex:1; font-weight:600; font-size:.92rem; }
+        .ask-item-body { padding:0 .9rem .8rem; }
+        .ask-item.collapsed .ask-item-body { display:none; }
+        .ask-a { background:var(--rh-light-purple); border-radius:8px; padding:.7rem .9rem; font-size:.92rem; overflow-wrap:anywhere; }
         .ask-a p:first-child { margin-top:0; } .ask-a p:last-child { margin-bottom:0; }
         .ask-a.err { background:#fef3c7; color:#92400e; font-weight:600; }
         .ask-meta { font-size:.75rem; color:var(--rh-muted); margin-top:.3rem; }
+        .ask-x { background:none; border:0; color:var(--rh-muted); font-size:1.15rem; line-height:1; cursor:pointer; padding:.15rem .4rem; border-radius:6px; }
+        .ask-x:hover { background:#fee2e2; color:#991b1b; }
       </style>
-      <h2>Ask Everest about this collection</h2>
-      <p class="ask-sub">Answers come only from the documents in ${escapeHtml(model.title)}, with citations. Verify against the source documents before acting.</p>
-      <form id="askForm"><textarea id="askInput" rows="1" placeholder="e.g. What does this collection say about grievance procedures?"></textarea><button type="submit" id="askBtn">Ask</button></form>
+      <div class="ask-head"><span class="ask-badge" aria-hidden="true">✦</span><h2>Ask Everest about this collection</h2></div>
+      <p class="ask-sub">Type a question and Everest answers only from the documents in ${escapeHtml(model.title)}, with citations. Verify against the source documents before acting.</p>
+      <form id="askForm"><textarea id="askInput" rows="2" aria-label="Question for Everest" placeholder="e.g. What does this collection say about grievance procedures?"></textarea><button type="submit" class="ask-send" id="askBtn">Ask</button></form>
+      <div class="ask-tools" id="askTools" hidden><button type="button" class="ask-link" id="askClear">Clear all answers</button></div>
       <div class="ask-log" id="askLog"></div>
     </section>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -428,18 +467,49 @@ const ASK_SCRIPT = `
         var input = document.getElementById('askInput');
         var btn = document.getElementById('askBtn');
         var log = document.getElementById('askLog');
-        var history = [];
+        var tools = document.getElementById('askTools');
+        // Each finished exchange keeps its own turn, so closing one drops it
+        // from the follow-up context and Clear all starts fresh.
+        var turns = [];
+        function history() {
+          var h = [];
+          turns.forEach(function (t) { if (t.answer) h.push({ role: 'user', content: t.q }, { role: 'assistant', content: t.answer }); });
+          return h.slice(-20);
+        }
+        function syncTools() { tools.hidden = !log.children.length; }
         function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
         function md(t) { return (window.marked && window.DOMPurify) ? DOMPurify.sanitize(marked.parse(t, { gfm: true, breaks: true })) : esc(t); }
         input.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+        document.getElementById('askClear').addEventListener('click', function () {
+          log.innerHTML = ''; turns = []; syncTools(); input.focus();
+        });
+        log.addEventListener('click', function (e) {
+          var item = e.target.closest('.ask-item'); if (!item) return;
+          if (e.target.closest('.ask-x')) {
+            turns = turns.filter(function (t) { return t.el !== item; });
+            item.remove(); syncTools();
+          } else if (e.target.closest('.ask-toggle')) {
+            var c = item.classList.toggle('collapsed');
+            var b = item.querySelector('.ask-toggle');
+            b.textContent = c ? 'Expand' : 'Collapse';
+            b.setAttribute('aria-expanded', String(!c));
+          }
+        });
         form.addEventListener('submit', async function (e) {
           e.preventDefault();
           var q = input.value.trim(); if (!q || btn.disabled) return;
           input.value = ''; btn.disabled = true;
           var item = document.createElement('div');
-          item.innerHTML = '<div class="ask-q"></div><div class="ask-a">Thinking\\u2026</div><div class="ask-meta" hidden></div>';
+          item.className = 'ask-item';
+          item.innerHTML = '<div class="ask-item-head"><div class="ask-q"></div>'
+            + '<button type="button" class="ask-link ask-toggle" aria-expanded="true">Collapse</button>'
+            + '<button type="button" class="ask-x" aria-label="Close this answer" title="Close">\\u00d7</button></div>'
+            + '<div class="ask-item-body"><div class="ask-a">Thinking\\u2026</div><div class="ask-meta" hidden></div></div>';
           item.querySelector('.ask-q').textContent = q;
-          log.prepend(item);
+          log.prepend(item); syncTools();
+          var turn = { el: item, q: q, answer: '' };
+          var prior = history();
+          turns.push(turn);
           var a = item.querySelector('.ask-a'), meta = item.querySelector('.ask-meta');
           function fail(t) { a.classList.add('err'); a.textContent = t; }
           var answer = '', docs = '?';
@@ -447,7 +517,7 @@ const ASK_SCRIPT = `
             var res = await fetch('/collections/' + encodeURIComponent(code) + '/chat/stream', {
               method: 'POST', credentials: 'same-origin',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ message: q, history: history })
+              body: JSON.stringify({ message: q, history: prior })
             });
             if (!res.ok) { var j = {}; try { j = await res.json(); } catch (_e) {} fail(j.message || j.error || ('Error ' + res.status)); btn.disabled = false; return; }
             var reader = res.body.getReader(), dec = new TextDecoder(), buf = '';
@@ -469,8 +539,7 @@ const ASK_SCRIPT = `
             if (answer) {
               a.classList.remove('err'); a.innerHTML = md(answer);
               meta.hidden = false; meta.textContent = docs + ' documents referenced';
-              history.push({ role: 'user', content: q }, { role: 'assistant', content: answer });
-              if (history.length > 20) history = history.slice(-20);
+              turn.answer = answer;
             } else if (!a.classList.contains('err')) { fail('No response received.'); }
           } catch (err) { fail('Network error: ' + err.message); }
           btn.disabled = false; input.focus();
@@ -560,8 +629,9 @@ ${PAGE_HEAD.replace('<head>', `<head>\n  <title>${escapeHtml(model.title)} - Ref
     ${model.description ? `<p>${escapeHtml(model.description)}</p>` : ''}
   </header>
   <main class="main">
-    <div class="toolbar"><div class="search"><input type="search" id="q" placeholder="Search this collection\u2026" autocomplete="off" /></div>${shareTools}</div>
     ${askPanel(model)}
+    <div class="toolbar"><div class="search"><input type="search" id="q" placeholder="Search this collection\u2026" autocomplete="off" /></div>${shareTools}</div>
+    ${jumpBar(groups)}
     <p class="summary"><strong>${visibleCount}</strong> item${visibleCount === 1 ? '' : 's'} in <strong>${groups.length}</strong> group${groups.length === 1 ? '' : 's'} <span id="filtered"></span></p>
     <p id="empty">No items match your search.</p>
     ${visibleCount ? body : '<p class="summary">No items are available to you in this collection yet.</p>'}
@@ -595,6 +665,17 @@ ${PAGE_HEAD.replace('<head>', `<head>\n  <title>${escapeHtml(model.title)} - Ref
         filtered.textContent = term ? '· ' + shown + ' shown' : '';
       });
 ${ASK_SCRIPT}
+      // Opened documents get a "Back to this collection" link.
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var from = ${JSON.stringify(model.code)};
+        Array.prototype.forEach.call(document.querySelectorAll('table a[href^="/"]'), function (a) {
+          var u = new URL(a.getAttribute('href'), location.origin);
+          u.searchParams.set('from', from);
+          if (params.get('view') === 'share') u.searchParams.set('fromView', 'share');
+          a.setAttribute('href', u.pathname + u.search + u.hash);
+        });
+      })();
       document.addEventListener('click', function (e) {
         var btn = e.target.closest('.copy-share');
         if (!btn) return;

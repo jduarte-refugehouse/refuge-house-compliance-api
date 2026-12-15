@@ -1,6 +1,7 @@
 // routes/public-documents.js - Public (unauthenticated) document endpoints
 // Serves rendered HTML versions of knowbase documents for sharing, embedding,
 // and linking from external apps (e.g., foster parent portal).
+const { backToCollection } = require('../services/collections');
 const express = require('express');
 const { marked } = require('marked');
 const router = express.Router();
@@ -135,6 +136,9 @@ function renderHtmlPage(title, markdownContent, docPath, lastModified, allDocs, 
         : '';
     const family = getDocumentFamily(docPath);
     const share = options || {};
+    const backLink = share.backLink
+        ? `<a class="back-link" href="${escapeHtml(share.backLink.href)}">\u2190 Back to ${escapeHtml(share.backLink.title)}</a>`
+        : '';
     const shareButton = share.shareLink
         ? `<button type="button" class="copy-share" data-link="${escapeHtml(share.shareLink)}">Copy share link</button>`
         : '';
@@ -196,6 +200,19 @@ function renderHtmlPage(title, markdownContent, docPath, lastModified, allDocs, 
             font-weight: 650;
             letter-spacing: 0.01em;
         }
+        .back-link {
+            display: table;
+            color: #fff;
+            text-decoration: none;
+            font-size: 0.82rem;
+            font-weight: 600;
+            background: rgba(255,255,255,0.15);
+            border: 1px solid rgba(255,255,255,0.35);
+            border-radius: 8px;
+            padding: 0.3rem 0.7rem;
+            margin-bottom: 0.65rem;
+        }
+        .back-link:hover { background: rgba(255,255,255,0.25); }
         .header .org-name {
             font-size: 0.84rem;
             opacity: 0.9;
@@ -273,6 +290,7 @@ function renderHtmlPage(title, markdownContent, docPath, lastModified, allDocs, 
 <body>
     <div class="header">
         <div class="header-inner">
+            ${backLink}
             <span class="eyebrow">${family.label}</span>
             <h1>${title}</h1>
             <div class="org-name">Refuge House, Inc.</div>
@@ -634,7 +652,8 @@ router.get('/:slug', (req, res) => {
     const showShare = !locked || staff;
     const baseUrl = `${req.protocol}://${req.get('host')}`;
     const html = renderHtmlPage(title, doc.content, docPath, doc.lastModified, getAllDocuments(), {
-        shareLink: showShare ? documentShareLink(baseUrl, slug) : ''
+        shareLink: showShare ? documentShareLink(baseUrl, slug) : '',
+        backLink: backToCollection(req.query)
     });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);

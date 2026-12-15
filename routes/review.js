@@ -28,6 +28,7 @@
 // Markdown policies link to /public/documents/<slug>; binaries (PDFs, reference
 // sheets) link to /public/files/<repo-path>. The client engine is the shared
 // static asset /review/review.js.
+const { backToCollection } = require('../services/collections');
 const express = require('express');
 const router = express.Router();
 const {
@@ -713,7 +714,9 @@ router.get('/:collection/:slug(.*)', async (req, res) => {
         return res.send(doc.content);
     }
 
-    const html = renderHtmlPage(title, doc.content, docPath, doc.lastModified, getAllDocuments());
+    const html = renderHtmlPage(title, doc.content, docPath, doc.lastModified, getAllDocuments(), {
+        backLink: backToCollection(req.query, code)
+    });
     res.type('html').send(html);
 });
 
