@@ -37,6 +37,9 @@ function surfaceableOnly(docs) {
     return out;
 }
 
+// Shown when an anonymous caller hits the console and no docs are public-tier.
+const SIGN_IN_MESSAGE = 'Sign in with your Refuge House account to ask questions about policies and procedures.';
+
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_COMPLIANCE_KEY;
 const CLAUDE_MODEL = process.env.ANTHROPIC_COMPLIANCE_MODEL || 'claude-sonnet-4-5';
 // Fast model for document selection (Pass 1). Haiku is ~10x faster and much cheaper for this task.
@@ -221,7 +224,11 @@ async function chat(message, history = [], options = {}) {
 
     if (allDocCount === 0) {
         if (publicOnly) {
-            throw new Error('No publicly available documents are loaded for the public console.');
+            // Nothing is public-tier, so an anonymous caller can't be answered at
+            // all. Signal "sign in" rather than a generic failure.
+            const err = new Error(SIGN_IN_MESSAGE);
+            err.code = 'AUTH_REQUIRED';
+            throw err;
         }
         throw new Error('No documents loaded. The knowbase may not have synced. Try POST /api/documents/refresh');
     }
@@ -430,9 +437,11 @@ async function* chatStream(message, history = [], options = {}) {
     console.log(`[CHAT] Knowbase in scope: ${allDocCount} documents, ~${totalTokens} estimated tokens`);
 
     if (allDocCount === 0) {
-        yield { type: 'error', data: publicOnly
-            ? 'No publicly available documents are loaded for the public console.'
-            : 'No documents loaded. The knowbase may not have synced.' };
+        if (publicOnly) {
+            yield { type: 'auth_required', data: { message: SIGN_IN_MESSAGE } };
+            return;
+        }
+        yield { type: 'error', data: 'No documents loaded. The knowbase may not have synced.' };
         return;
     }
 

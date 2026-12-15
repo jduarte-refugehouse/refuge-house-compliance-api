@@ -151,6 +151,10 @@
   .a-col { flex: 1; min-width: 0; }
   .bubble { padding: 12px 16px; border-radius: 14px; font-size: 14.5px; line-height: 1.6; }
   .a-col .bubble { background: var(--rh-surface); border: 1px solid var(--rh-border); color: var(--rh-text); box-shadow: var(--rh-shadow-sm); }
+  .a-col .bubble.sys.signin { background: #f3e9fa; color: #3b2457; border-color: #d4b5e4; font-weight: 500; }
+  .a-col .bubble .signin-row { margin-top: .75rem; }
+  .a-col .bubble .signin-btn { display: inline-block; background: #5E3989; color: #fff; text-decoration: none; font-weight: 600; padding: .5rem 1rem; border-radius: 8px; }
+  .a-col .bubble .signin-btn:hover { background: #4a2d6d; }
   .a-col .bubble.sys { background: var(--rh-warn-bg); color: var(--rh-warn-fg); border-color: color-mix(in srgb, var(--rh-warn) 35%, #fff); font-weight: 600; }
   .meta {
     margin-top: 7px; font-size: 11.5px; color: var(--rh-text-3); display: flex; align-items: center; gap: 8px;
@@ -388,6 +392,17 @@
     scrollDown();
   }
 
+  // Anonymous caller and nothing public to answer from: offer staff sign-in,
+  // returning to this page afterwards.
+  function showSignIn(bubble, meta, text){
+    const back = encodeURIComponent(location.pathname + location.search);
+    bubble.classList.add('sys', 'signin');
+    bubble.innerHTML = escapeHtml(text || 'Sign in with your Refuge House account to ask questions.')
+      + '<div class="signin-row"><a class="signin-btn" href="/.auth/login/aad?post_login_redirect_uri=' + back + '">Sign in with Microsoft</a></div>';
+    if(meta){ meta.style.display='none'; }
+    scrollDown();
+  }
+
   const DEMO_ANSWER = `Under Refuge House policy, a **CANS (Child and Adolescent Needs and Strengths) assessment** is completed on the following schedule:\n\n- **Within 30 days** of the child's initial placement.\n- **Every 90 days** (quarterly) thereafter while the child remains in care.\n- **Upon any significant change** in the child's circumstances or level of care.\n- **At discharge** from the program.\n\n> The assigned case manager is responsible for ensuring each assessment is completed on time and uploaded to the child's folio.\n\nSee the *Foster Care Program Handbook* (**FC-HB §4.2**) for the full requirement.`;
 
   function demoStream(bubble, meta, onDone){
@@ -417,7 +432,9 @@
     let fullAnswer='', docCount='?', responseMs='?';
     try{
       const res = await fetch('/console/chat/stream',{ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message,history}) });
-      if(!res.ok){ let err={}; try{ err=await res.json(); }catch(_e){} showError(bubble, meta, 'Error: '+(err.error||err.message||('HTTP '+res.status))); sendBtn.disabled=false; inputEl.focus(); return; }
+      if(!res.ok){ let err={}; try{ err=await res.json(); }catch(_e){}
+        if(res.status===401 || err.code==='AUTH_REQUIRED'){ showSignIn(bubble, meta, err.message); sendBtn.disabled=false; inputEl.focus(); return; }
+        showError(bubble, meta, 'Error: '+(err.error||err.message||('HTTP '+res.status))); sendBtn.disabled=false; inputEl.focus(); return; }
       const reader=res.body.getReader(); const decoder=new TextDecoder(); let buffer='';
       while(true){
         const {done,value}=await reader.read(); if(done) break;
@@ -428,6 +445,7 @@
             if(ev.type==='text'){ fullAnswer+=ev.data; bubble.textContent=fullAnswer; scrollDown(); }
             else if(ev.type==='meta'){ docCount=ev.data.documentsInContext||'?'; }
             else if(ev.type==='done'){ responseMs=ev.data.responseTimeMs||'?'; }
+            else if(ev.type==='auth_required'){ showSignIn(bubble, meta, ev.data && ev.data.message); }
             else if(ev.type==='error'){ showError(bubble, meta, 'Error: '+ev.data); }
           }catch(e){}
         }
