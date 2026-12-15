@@ -58,6 +58,14 @@ router.post('/', async (req, res) => {
         const result = await chat(message.trim(), history || [], { audience: req.chatAudience || 'full' });
         res.json(result);
     } catch (err) {
+        if (err.code === 'AUTH_REQUIRED') {
+            return res.status(401).json({
+                error: 'Sign-in required',
+                code: 'AUTH_REQUIRED',
+                message: err.message,
+                loginUrl: '/.auth/login/aad?post_login_redirect_uri=%2F'
+            });
+        }
         console.error('[CHAT] Error:', err);
         res.status(500).json({
             error: 'Chat failed',
