@@ -622,6 +622,7 @@ ${ASK_SCRIPT}
 // ---------------------------------------------------------------------------
 const { chatStream } = require('../services/chat');
 const { getDocument: getCachedDoc } = require('../services/knowbase-loader');
+const { getAssetText, isReadableAssetPath } = require('../services/asset-text');
 
 const CHAT_LIMIT = Number(process.env.COLLECTION_CHAT_LIMIT_PER_HOUR) || 40;
 const CHAT_WINDOW_MS = 60 * 60 * 1000;
@@ -657,6 +658,31 @@ function chatDocPaths(req, model, viaShare) {
         }
     }
     return out;
+}
+
+// HTML/PDF members the caller may see, converted to text (cached by SHA).
+async function chatAssetDocs(req, model, viaShare) {
+    const wanted = [];
+    for (const g of model.groups) {
+        for (const m of g.items) {
+            if (!m.path || m.external || getCachedDoc(m.path) || !isReadableAssetPath(m.path)) continue;
+            if (!viaShare && !allows(req, m.access)) continue;
+            wanted.push(m);
+        }
+    }
+    const docs = {};
+    const results = await Promise.all(wanted.map((m) => getAssetText(m.path)));
+    wanted.forEach((m, i) => {
+        const r = results[i];
+        if (!r) return;
+        docs[m.path] = {
+            content: `Title: ${m.title}\n(Converted from ${r.method === 'html' ? 'an HTML page' : 'a PDF'}.)\n\n${r.content}`,
+            category: m.category || 'collection-asset',
+            stratum: 'policy',
+            title: m.title
+        };
+    });
+    return docs;
 }
 
 function collectionChatAccess(req, model) {
@@ -710,6 +736,12 @@ router.post('/:code/chat/stream', async (req, res) => {
     }
 
     const docPaths = chatDocPaths(req, model, access.viaShare);
+    let extraDocs = {};
+    try {
+        extraDocs = await chatAssetDocs(req, model, access.viaShare);
+    } catch (err) {
+        console.warn('[COLLECTION-CHAT] Could not read collection assets:', err.message);
+    }
 
     res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -718,7 +750,7 @@ router.post('/:code/chat/stream', async (req, res) => {
         'X-Accel-Buffering': 'no'
     });
     try {
-        for await (const event of chatStream(message.trim(), history, { docPaths, scopeNote: scopeNoteFor(model) })) {
+        for await (const event of chatStream(message.trim(), history, { docPaths, extraDocs, scopeNote: scopeNoteFor(model) })) {
             res.write(`data: ${JSON.stringify(event)}\n\n`);
         }
     } catch (err) {
@@ -731,4 +763,4 @@ router.post('/:code/chat/stream', async (req, res) => {
 
 module.exports = router;
 module.exports.headerCrumb = headerCrumb;
-module.exports._test = { takeChatSlot, chatDocPaths, collectionChatAccess, validHistory, CHAT_LIMIT };
+module.exports._test = { takeChatSlot, chatDocPaths, chatAssetDocs, collectionChatAccess, validHistory, CHAT_LIMIT };

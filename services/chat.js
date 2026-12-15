@@ -112,6 +112,10 @@ function resolveScope(options = {}) {
             const d = all[p];
             if (d && d.stratum !== 'knowledge') docs[p] = d;
         }
+        // Non-markdown members (HTML/PDF) already converted to text by the caller.
+        for (const [p, d] of Object.entries(options.extraDocs || {})) {
+            if (d && typeof d.content === 'string' && d.content) docs[p] = d;
+        }
         return { docs, allowedPaths: new Set(Object.keys(docs)), label: 'collection', publicOnly: false };
     }
     const publicOnly = options.audience === 'public';
@@ -137,7 +141,7 @@ const EMPTY_SCOPE_MESSAGE = 'This collection has no documents Everest can read y
  * This is what Claude sees in Pass 1 to decide which documents to retrieve.
  * Much richer than raw previews — includes topics, regulations, and packages.
  */
-function buildDocumentCatalog(allowedPaths) {
+function buildDocumentCatalog(allowedPaths, extraDocs) {
     const index = getDocumentIndex();
     const entries = [];
 
@@ -168,6 +172,14 @@ function buildDocumentCatalog(allowedPaths) {
         }
 
         entries.push(entry);
+    }
+
+    // Scoped calls may carry non-markdown docs (HTML/PDF text) that aren't in
+    // the index; give Pass 1 a short entry for each so it can select them.
+    for (const [docPath, doc] of Object.entries(extraDocs || {})) {
+        if (allowedPaths && !allowedPaths.has(docPath)) continue;
+        const preview = String(doc.content || '').replace(/\s+/g, ' ').slice(0, 300);
+        entries.push(`- [${path.basename(docPath)}] (${docPath})\n  Category: ${doc.category} | ~${Math.ceil(doc.content.length / 4)} tokens\n  Summary: ${preview}\n`);
     }
 
     return entries.join('\n');
@@ -285,7 +297,7 @@ async function chat(message, history = [], options = {}) {
         retrievalMethod = 'two-pass';
         console.log(`[CHAT] Knowbase too large (${totalTokens} tokens), using two-pass retrieval`);
 
-        const catalog = buildDocumentCatalog(allowedPaths);
+        const catalog = buildDocumentCatalog(allowedPaths, options.extraDocs);
         const selectedPaths = await selectDocuments(message, history, catalog, allDocCount);
 
         if (selectedPaths) {
@@ -498,7 +510,7 @@ async function* chatStream(message, history = [], options = {}) {
         console.log(`[CHAT] Knowbase too large (${totalTokens} tokens), using two-pass retrieval`);
 
         // Use a fast model for document selection (Pass 1)
-        const catalog = buildDocumentCatalog(allowedPaths);
+        const catalog = buildDocumentCatalog(allowedPaths, options.extraDocs);
         const selectedPaths = await selectDocuments(message, history, catalog, allDocCount);
 
         if (selectedPaths) {

@@ -50,3 +50,27 @@ test('validHistory accepts empty/valid, rejects malformed, caps length', () => {
     const long = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' }));
     assert.equal(validHistory(long).length, 20);
 });
+
+const { htmlToText, looksScanned, isReadableAssetPath } = require('../services/asset-text');
+
+test('htmlToText drops scripts/styles and tags, keeps structure', () => {
+    const html = '<html><head><style>p{color:red}</style><script>alert(1)</script></head>'
+        + '<body><h1>Agreement</h1><p>Caregivers &amp; staff&nbsp;agree.</p><ul><li>One</li><li>Two</li></ul></body></html>';
+    const text = htmlToText(html);
+    assert.doesNotMatch(text, /alert|color:red|<|>/);
+    assert.match(text, /Agreement/);
+    assert.match(text, /Caregivers & staff agree\./);
+    assert.match(text, /- One\n- Two/);
+});
+
+test('looksScanned flags PDFs with almost no text layer', () => {
+    assert.equal(looksScanned('', 3), true);
+    assert.equal(looksScanned('x'.repeat(50), 2), true);
+    assert.equal(looksScanned('word '.repeat(200), 2), false);
+});
+
+test('isReadableAssetPath accepts HTML and PDF only', () => {
+    assert.equal(isReadableAssetPath('a/b.pdf'), true);
+    assert.equal(isReadableAssetPath('a/b.HTML'), true);
+    assert.equal(isReadableAssetPath('a/b.png'), false);
+});
