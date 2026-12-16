@@ -1,8 +1,9 @@
 // routes/health.js - Health check endpoint (mirrors Pulse's /health pattern)
 const express = require('express');
 const router = express.Router();
-const { getAllDocuments, getCategorySummary, getManifest, estimateTokens, getAllStaticPages } = require('../services/knowbase-loader');
+const { getAllDocuments, getSyncStatus, getCategorySummary, getManifest, estimateTokens, getAllStaticPages } = require('../services/knowbase-loader');
 const cookbook = require('../services/content-cookbook');
+const { getRestoreStatus } = require('../services/registry-false-removals');
 
 router.get('/health', async (req, res) => {
     const docs = getAllDocuments();
@@ -27,6 +28,8 @@ router.get('/health', async (req, res) => {
         timestamp: new Date().toISOString(),
         knowbase: {
             documentsLoaded: docCount,
+            documentsExpected: getSyncStatus().expected,
+            complete: getSyncStatus().complete,
             estimatedTokens: estimateTokens(docs),
             categories: getCategorySummary(),
             manifestLoaded: !!getManifest(),
@@ -34,7 +37,8 @@ router.get('/health', async (req, res) => {
         },
         database: {
             status: dbStatus,
-            name: process.env.COMPLIANCE_DB_NAME || 'RadiusCompliance'
+            name: process.env.COMPLIANCE_DB_NAME || 'RadiusCompliance',
+            falseRemovals: getRestoreStatus()
         },
         endpoints: {
             chat: 'POST /api/chat',
