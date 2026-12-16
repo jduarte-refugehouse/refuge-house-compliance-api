@@ -6,7 +6,7 @@
 // these operations beyond the general service key.
 const express = require('express');
 const router = express.Router();
-const { syncKnowbase, getAllDocuments, getCategorySummary, getManifest } = require('../services/knowbase-loader');
+const { syncKnowbase, getSyncStatus, getAllDocuments, getCategorySummary, getManifest } = require('../services/knowbase-loader');
 const cookbook = require('../services/content-cookbook');
 
 // Optional second factor: if ADMIN_API_KEY is set, require it in addition to the
@@ -38,12 +38,16 @@ router.post('/sync-knowbase', async (req, res) => {
         }
 
         const docs = getAllDocuments();
+        const sync = getSyncStatus();
         return res.json({
-            status: 'ok',
+            status: sync.complete ? 'ok' : 'incomplete',
             startedAt,
             completedAt: new Date().toISOString(),
             knowbase: {
                 documentsLoaded: Object.keys(docs).length,
+                documentsExpected: sync.expected,
+                missing: sync.missing,
+                stale: sync.stale,
                 categories: getCategorySummary(),
                 manifestLoaded: !!getManifest()
             },

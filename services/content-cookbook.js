@@ -12,6 +12,7 @@
 
 const path = require('path');
 const crypto = require('crypto');
+const { githubFetch } = require('../utils/github-fetch');
 
 const KNOWBASE_REPO_URL = process.env.KNOWBASE_REPO_URL || 'https://github.com/jduarte-refugehouse/refuge-house-knowbase.git';
 const KNOWBASE_BRANCH = process.env.KNOWBASE_BRANCH || 'main';
@@ -47,22 +48,6 @@ let _validationReport = {
 let _lastSyncAt = 0;
 let _lastSourceRef = null;
 let _inFlightSync = null;
-
-async function githubFetch(apiPath) {
-    const url = `https://api.github.com${apiPath}`;
-    const headers = {
-        'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'refuge-house-compliance-api'
-    };
-    const token = process.env.GITHUB_TOKEN;
-    if (token) headers['Authorization'] = `token ${token}`;
-    const res = await fetch(url, { headers });
-    if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`GitHub API ${res.status}: ${body}`);
-    }
-    return res.json();
-}
 
 function checksum(content) {
     return crypto.createHash('sha256').update(content).digest('hex');

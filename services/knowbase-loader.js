@@ -8,6 +8,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const matter = require('gray-matter');
 const { normalizeAccess } = require('../utils/access');
+const { githubFetch } = require('../utils/github-fetch');
 
 // Parse owner/repo from the repo URL
 const KNOWBASE_REPO_URL = process.env.KNOWBASE_REPO_URL || 'https://github.com/jduarte-refugehouse/refuge-house-knowbase.git';
@@ -226,39 +227,74 @@ function saveIndexCache() {
     }
 }
 
+// Outcome of the last sync. `complete` is false until every markdown file in the
+// tree has loaded; anything that treats "not in the cache" as "deleted from the
+// knowbase" must check it first (see knowbase-sync.js).
+let _syncStatus = { complete: false, expected: 0, loaded: 0, missing: [], stale: [], completedAt: null };
+let _inFlightSync = null;
+let _syncQueued = false;
+let _retryTimer = null;
+const RETRY_INCOMPLETE_MS = 2 * 60 * 1000;
+
+function getSyncStatus() {
+    return _syncStatus;
+}
+
 /**
- * Make a GitHub API request. Uses GITHUB_TOKEN if available (for private repos).
+ * Sync the knowbase. Only one sync runs at a time: a call made while one is
+ * running (a second push, say) gets one more pass after it, so the newest
+ * commit is always picked up without two syncs competing.
  */
-async function githubFetch(apiPath) {
-    const url = `https://api.github.com${apiPath}`;
-    const headers = {
-        'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'refuge-house-compliance-api'
-    };
-
-    const token = process.env.GITHUB_TOKEN;
-    if (token) {
-        headers['Authorization'] = `token ${token}`;
+function syncKnowbase() {
+    if (_inFlightSync) {
+        _syncQueued = true;
+        return _inFlightSync;
     }
+    _inFlightSync = (async () => {
+        try {
+            do {
+                _syncQueued = false;
+                await runKnowbaseSync();
+            } while (_syncQueued);
+        } catch (err) {
+            // Nothing was swapped in, so the previous documents keep serving.
+            scheduleIncompleteRetry();
+            throw err;
+        } finally {
+            _inFlightSync = null;
+        }
+    })();
+    return _inFlightSync;
+}
 
-    const res = await fetch(url, { headers });
-    if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`GitHub API ${res.status}: ${body}`);
-    }
-    return res.json();
+// Files that failed to load are tried again shortly. Unchanged files are reused
+// by blob SHA, so the retry only requests what is missing.
+function scheduleIncompleteRetry() {
+    if (_retryTimer) return;
+    _retryTimer = setTimeout(() => {
+        _retryTimer = null;
+        syncKnowbase().catch((err) => {
+            console.error('[KNOWBASE] Retry sync failed:', err.message);
+        });
+    }, RETRY_INCOMPLETE_MS);
+    if (_retryTimer.unref) _retryTimer.unref();
 }
 
 /**
  * Recursively fetch the repo tree and load all .md files into memory.
  */
-async function syncKnowbase() {
+async function runKnowbaseSync() {
     console.log(`[KNOWBASE] Fetching from GitHub: ${REPO_OWNER}/${REPO_NAME} (${KNOWBASE_BRANCH})`);
 
     // Get the full repo tree recursively in one API call
     const tree = await githubFetch(`/repos/${REPO_OWNER}/${REPO_NAME}/git/trees/${KNOWBASE_BRANCH}?recursive=1`);
 
-    _documentCache = {};
+    // Build the new cache beside the live one and swap it in when done, so the
+    // site never serves a half-loaded manual.
+    const previousCache = _documentCache;
+    const nextCache = {};
+    const missing = [];
+    const stale = [];
     _rootReadme = null;
 
     // Index non-markdown assets (metadata only) from the same tree. The route
@@ -292,6 +328,11 @@ async function syncKnowbase() {
 
     // Fetch all file contents in parallel
     const fetchPromises = mdFiles.map(async (file) => {
+        const previous = previousCache[file.path];
+        if (previous && previous.blobSha === file.sha) {
+            nextCache[file.path] = previous;
+            return;
+        }
         try {
             const blob = await githubFetch(`/repos/${REPO_OWNER}/${REPO_NAME}/git/blobs/${file.sha}`);
             const raw = Buffer.from(blob.content, 'base64').toString('utf-8');
@@ -341,7 +382,8 @@ async function syncKnowbase() {
             const category = categorize(topDir, file.path);
             const stratum = deriveStratum(file.path, authority);
 
-            _documentCache[file.path] = {
+            nextCache[file.path] = {
+                blobSha: file.sha,
                 content,
                 access: normalizeAccess(access),
                 manualGroup,
@@ -360,11 +402,31 @@ async function syncKnowbase() {
                 category
             };
         } catch (err) {
+            // Keep serving the last good copy rather than dropping the document.
+            if (previous) {
+                nextCache[file.path] = previous;
+                stale.push(file.path);
+            } else {
+                missing.push(file.path);
+            }
             console.warn(`[KNOWBASE] Failed to fetch ${file.path}: ${err.message}`);
         }
     });
 
     await Promise.all(fetchPromises);
+    _documentCache = nextCache;
+    _syncStatus = {
+        complete: missing.length === 0 && stale.length === 0,
+        expected: mdFiles.length,
+        loaded: Object.keys(nextCache).length,
+        missing,
+        stale,
+        completedAt: new Date().toISOString()
+    };
+    if (!_syncStatus.complete) {
+        console.error(`[KNOWBASE] INCOMPLETE SYNC: ${missing.length} documents missing, ${stale.length} serving an older copy, of ${mdFiles.length}. Retrying in ${RETRY_INCOMPLETE_MS / 1000}s.`);
+        scheduleIncompleteRetry();
+    }
 
     // Load root README for /public/documents/about rendering.
     const readmeFile = tree.tree.find(item => item.type === 'blob' && item.path === 'README.md');
@@ -1108,6 +1170,7 @@ function searchDocuments(keywords) {
 
 module.exports = {
     syncKnowbase,
+    getSyncStatus,
     buildDocumentIndex,
     getManifest,
     getDeskReviewManifest,
