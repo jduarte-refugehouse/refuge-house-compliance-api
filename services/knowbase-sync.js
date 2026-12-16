@@ -4,7 +4,7 @@
 // workflow (source of truth for review state, regulatory mappings, approvals).
 const crypto = require('crypto');
 const { poolPromise, sql } = require('./db');
-const { getAllDocuments } = require('./knowbase-loader');
+const { getAllDocuments, getSyncStatus } = require('./knowbase-loader');
 const { logAction } = require('./compliance-history');
 
 /**
@@ -78,6 +78,14 @@ async function syncComplianceRegistry(options = {}) {
         autoReviewOnChange = true,
         autoSunsetOnRemove = true
     } = options;
+
+    // A document that failed to download is not a removed document. Reconciling
+    // against a partial load would flag live policies as removed.
+    const syncStatus = getSyncStatus();
+    if (!syncStatus.complete) {
+        console.warn(`[KNOWBASE-SYNC] Skipping registry sync: knowbase load incomplete (${syncStatus.loaded}/${syncStatus.expected})`);
+        return { skipped: true, reason: 'knowbase load incomplete' };
+    }
 
     let pool;
     try {
