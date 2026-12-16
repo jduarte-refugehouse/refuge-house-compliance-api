@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { poolPromise, sql } = require('./db');
 const { getAllDocuments, getSyncStatus } = require('./knowbase-loader');
 const { logAction } = require('./compliance-history');
+const { restoreFalseRemovals } = require('./registry-false-removals');
 
 /**
  * Compute a full SHA-256 hash (matching compliance_documents.content_hash).
@@ -98,6 +99,14 @@ async function syncComplianceRegistry(options = {}) {
     const knowbaseDocs = getAllDocuments();
     const knowbasePaths = new Set(Object.keys(knowbaseDocs));
 
+    // Before comparing, clear "removed" flags on documents that are here.
+    // Never let this stop the sync itself.
+    try {
+        await restoreFalseRemovals(knowbasePaths);
+    } catch (err) {
+        console.error('[KNOWBASE-SYNC] Clearing false removals failed:', err.message);
+    }
+
     // Get all registered compliance documents
     const registered = await pool.request().query(
         `SELECT id, document_path, content_hash, status, title, category
@@ -149,8 +158,8 @@ async function syncComplianceRegistry(options = {}) {
 
                 await logAction({
                     documentId: newId,
-                    action: 'auto-registered',
-                    details: { document_path: docPath, category, content_hash: hash }
+                    action: 'document-registered',
+                    details: { source: 'knowbase-sync', document_path: docPath, category, content_hash: hash }
                 });
 
                 results.new_documents.push({ id: newId, path: docPath, category });
@@ -259,9 +268,9 @@ async function syncComplianceRegistry(options = {}) {
 
                 await logAction({
                     documentId: registered.id,
-                    action: 'removed-from-knowbase',
+                    action: 'status-changed',
                     reviewId: reviewResult.recordset[0].id,
-                    details: { document_path: docPath, reason: 'Document no longer present in knowbase repository' }
+                    details: { document_path: docPath, previous_status: registered.status, reason: 'Document no longer present in knowbase repository' }
                 });
 
                 results.removed_documents.push({ id: registered.id, path: docPath });
